@@ -75,11 +75,13 @@ function _interopDefaultLegacy(t) {
         default: t
     };
 }
-// ========== 新增：扫码场景值判断 + 自动播放激励视频广告 ==========
-// ========== 不限场景值：游戏加载完成后自动播放激励视频广告 ==========
+// ========== 指定场景：首次点击、关闭领取界面后再次点击，各播放一次激励视频 ==========
 let rewardedVideoAd = null;
-let adHasPlayed = false; // 标记广告是否已播放，避免重复调用
-const adUnitId = "adunit-8837586b9cb58f2f";
+let adPlayCount = 0;
+let adIsPlaying = false;
+let adRewardRuntime = null;
+let claimPanelSeen = false;
+const adUnitId = "adunit-96a19ab7717cb0fb";
 
 // 版本号对比工具（判断基础库是否支持广告）
 function compareVersion(v1, v2) {
@@ -113,13 +115,19 @@ try {
 
   // 广告加载错误监听
   rewardedVideoAd.onError((err) => {
+    adIsPlaying = false;
+    adRewardRuntime = null;
     console.error("【广告】加载/播放失败：", err);
   });
 
   // 广告关闭回调（无论用户看完还是关闭都触发）
   rewardedVideoAd.onClose((res) => {
+    adIsPlaying = false;
+    const runtime = adRewardRuntime;
+    adRewardRuntime = null;
     if (res && res.isEnded) {
       console.log("【广告】用户完整观看视频");
+      if (runtime) runtime.eventEmitter.emit(OPCODE.eventAdEnd);
     } else {
       console.log("【广告】用户中途关闭视频");
     }
@@ -145,46 +153,42 @@ function canShowAd() {
   if (numbers.indexOf(scene) != -1) {
       return true
   }
-  // return true
+//   return true
   return false
 }
 
-// 2. 游戏加载完成后，调用此函数播放广告
-function playAdAfterGameLoaded() {
-// 防止重复播放
-if (adHasPlayed || !rewardedVideoAd) return;
+// 2. 点击屏幕时播放，成功展示最多两次，关闭前不允许重复触发
+function playAdOnTouch() {
+if (adIsPlaying || adPlayCount >= 2 || !rewardedVideoAd) return;
+const runtimeData = GameGlobal.luban && GameGlobal.luban.runtimeData;
+if (!runtimeData || !runtimeData.playing || !runtimeData.currentScene) return;
+const claimPanel = runtimeData.currentScene.cache['18fH8DrFtd7af![V}i5y'];
+if (claimPanel && claimPanel.renderer.visible) claimPanelSeen = true;
+// 第二次必须等领取界面关闭；关闭按钮本次按下时界面仍显示，不会触发
+if (adPlayCount === 1 && (!claimPanelSeen || (claimPanel && claimPanel.renderer.visible))) return;
 
-console.log("【广告】游戏加载完成，开始播放激励视频广告");
-adHasPlayed = true; // 标记为已播放
-
-rewardedVideoAd.load()
-  .then(() => {
-    return rewardedVideoAd.show();
-  })
-  .then(() => {
-    console.log("【广告】播放成功");
-  })
-  .catch((err) => {
-    console.error("【广告】播放失败：", err);
-  });
+adIsPlaying = true;
+// 先让本次点击的领取脚本执行，再展示广告，避免原生广告暂停游戏造成重复播放
+runtimeData.eventEmitter.once("tick", () => {
+  rewardedVideoAd.load()
+    .then(() => {
+      return rewardedVideoAd.show();
+    })
+    .then(() => {
+      adPlayCount++;
+      if (adPlayCount >= 2) wx.offTouchStart(playAdOnTouch);
+      console.log("【广告】播放成功，第" + adPlayCount + "次");
+    })
+    .catch((err) => {
+      adIsPlaying = false;
+      adRewardRuntime = null;
+      console.error("【广告】播放失败：", err);
+    });
+});
 }
 
-setTimeout(() => {
-  try {
-      if (canShowAd() && rewardedVideoAd) {
-          playAdAfterGameLoaded()
-      }
-  } catch (err) {
-      console.error(err)
-  }
-}, 10);
-// ========== 关键调用点 ==========
-// ① 游戏初始化时，提前创建广告实例（放在vm.js开头即可）
 preCreateRewardedAd();
-
-// ② 游戏所有资源加载完成、进入主界面/关卡时，调用一次
-// 找到你的游戏加载完成回调，加上这行：
-// playAdAfterGameLoaded();
+if (canShowAd()) wx.onTouchStart(playAdOnTouch);
 // ==========================================================
 
 function _interopNamespace(i) {
@@ -3929,6 +3933,11 @@ var Action$6 = {
                 }, {
                     key: "openAd",
                     value: function (t) {
+                        // 同次点击命中领取按钮时复用屏幕广告，避免同时弹出两个激励视频
+                        if ("interstitialAd" !== t && adIsPlaying) {
+                            adRewardRuntime = this._runtime;
+                            return;
+                        }
                         var e = this, i = (r = this.currentThread).blocks, n = r.entry, s = (r = r.target).id, r = r.name;
                         if ("rewardedVideoAd" === t && i.getCache(n).opcode !== OPCODE.eventTouchingSprite) throw new LB.ErrorHelper.CallBlockException(s, r, "打开广告能力需绑定在精灵点击事件上");
                         "interstitialAd" === t ? this.showInterstitialAd() : this._runtime.isMiniGame && window.isPublish ? this.videoAd.show().catch(function () {
