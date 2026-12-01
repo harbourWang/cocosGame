@@ -75,13 +75,12 @@ function _interopDefaultLegacy(t) {
         default: t
     };
 }
-// ========== 指定场景：首次点击、关闭领取界面后再次点击，各播放一次激励视频 ==========
-let rewardedVideoAd = null;
+// ========== 指定场景：点击屏幕播放激励视频，最多 3 次，每次新建独立实例 ==========
 let adPlayCount = 0;
 let adIsPlaying = false;
 let adRewardRuntime = null;
-let claimPanelSeen = false;
 const adUnitId = "adunit-252daad09df5501b";
+const adSupported = compareVersion(wx.getSystemInfoSync().SDKVersion, '2.0.4') >= 0;
 
 // 版本号对比工具（判断基础库是否支持广告）
 function compareVersion(v1, v2) {
@@ -99,42 +98,32 @@ for (let i = 0; i < len; i++) {
 return 0;
 }
 
-// 1. 提前创建广告实例（游戏加载阶段执行，不阻塞主线程）
-function preCreateRewardedAd() {
-if (rewardedVideoAd) return;
+// 1. 每次播放新建一个独立实例，上一个播完不影响下一次触发
+function createRewardedAd() {
+const ad = wx.createRewardedVideoAd({ adUnitId });
+console.log("【广告】创建独立实例");
 
-const sysInfo = wx.getSystemInfoSync();
-if (compareVersion(sysInfo.SDKVersion, '2.0.4') < 0) {
-  console.log("【广告】微信版本过低，不支持激励视频广告");
-  return;
-}
+// 广告加载错误监听
+ad.onError((err) => {
+  adIsPlaying = false;
+  adRewardRuntime = null;
+  console.error("【广告】加载/播放失败：", err);
+});
 
-try {
-  rewardedVideoAd = wx.createRewardedVideoAd({ adUnitId });
-  console.log("【广告】实例预创建成功");
+// 广告关闭回调（无论用户看完还是关闭都触发）
+ad.onClose((res) => {
+  adIsPlaying = false;
+  const runtime = adRewardRuntime;
+  adRewardRuntime = null;
+  if (res && res.isEnded) {
+    console.log("【广告】用户完整观看视频");
+    if (runtime) runtime.eventEmitter.emit(OPCODE.eventAdEnd);
+  } else {
+    console.log("【广告】用户中途关闭视频");
+  }
+});
 
-  // 广告加载错误监听
-  rewardedVideoAd.onError((err) => {
-    adIsPlaying = false;
-    adRewardRuntime = null;
-    console.error("【广告】加载/播放失败：", err);
-  });
-
-  // 广告关闭回调（无论用户看完还是关闭都触发）
-  rewardedVideoAd.onClose((res) => {
-    adIsPlaying = false;
-    const runtime = adRewardRuntime;
-    adRewardRuntime = null;
-    if (res && res.isEnded) {
-      console.log("【广告】用户完整观看视频");
-      if (runtime) runtime.eventEmitter.emit(OPCODE.eventAdEnd);
-    } else {
-      console.log("【广告】用户中途关闭视频");
-    }
-  });
-} catch (e) {
-  console.error("【广告】实例创建失败：", e);
-}
+return ad;
 }
 
 function canShowAd() {
@@ -157,26 +146,24 @@ function canShowAd() {
   return false
 }
 
-// 2. 点击屏幕时播放，成功展示最多两次，关闭前不允许重复触发
+// 2. 点击屏幕时播放，每次新建实例，最多播放 maxAdPlayCount 次
+const maxAdPlayCount = 3;
 function playAdOnTouch() {
-if (adIsPlaying || adPlayCount >= 3 || !rewardedVideoAd) return;
+if (adIsPlaying || adPlayCount >= maxAdPlayCount || !adSupported) return;
 const runtimeData = GameGlobal.luban && GameGlobal.luban.runtimeData;
 if (!runtimeData || !runtimeData.playing || !runtimeData.currentScene) return;
-const claimPanel = runtimeData.currentScene.cache['18fH8DrFtd7af![V}i5y'];
-if (claimPanel && claimPanel.renderer.visible) claimPanelSeen = true;
-// 第二次必须等领取界面关闭；关闭按钮本次按下时界面仍显示，不会触发
-if (adPlayCount === 1 && (!claimPanelSeen || (claimPanel && claimPanel.renderer.visible))) return;
 
 adIsPlaying = true;
-// 先让本次点击的领取脚本执行，再展示广告，避免原生广告暂停游戏造成重复播放
+// 先让本次点击的游戏脚本执行，再展示广告，避免原生广告暂停游戏造成重复播放
 runtimeData.eventEmitter.once("tick", () => {
-  rewardedVideoAd.load()
+  const ad = createRewardedAd();
+  ad.load()
     .then(() => {
-      return rewardedVideoAd.show();
+      return ad.show();
     })
     .then(() => {
       adPlayCount++;
-      if (adPlayCount >= 3) wx.offTouchStart(playAdOnTouch);
+      if (adPlayCount >= maxAdPlayCount) wx.offTouchStart(playAdOnTouch);
       console.log("【广告】播放成功，第" + adPlayCount + "次");
     })
     .catch((err) => {
@@ -187,8 +174,7 @@ runtimeData.eventEmitter.once("tick", () => {
 });
 }
 
-preCreateRewardedAd();
-if (canShowAd()) wx.onTouchStart(playAdOnTouch);
+if (canShowAd() && adSupported) wx.onTouchStart(playAdOnTouch);
 // ==========================================================
 
 function _interopNamespace(i) {

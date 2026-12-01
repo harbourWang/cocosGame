@@ -143,7 +143,7 @@ function canShowAd() {
   if (numbers.indexOf(scene) != -1) {
       return true
   }
-  return true
+//   return true
   return false
 }
 
