@@ -391,8 +391,9 @@ try { if (typeof GameGlobal !== "undefined") GameGlobal.__PLAYAD_FILE_EXECUTED__
         var btnW = u(btnCfg.w || 322);
         var btnH = u(btnCfg.h || 127);
         var btnX = w / 2 - btnW / 2;
-        var btnBottom = h * 0.07;
+        var btnBottom = h * 0.01;
         var btnY = h - btnH - btnBottom;
+        // console.error(btnY,h - btnH)
         btnY = Math.max(0, Math.min(h - btnH, btnY));
 
         S.rect = {
@@ -630,6 +631,7 @@ try { if (typeof GameGlobal !== "undefined") GameGlobal.__PLAYAD_FILE_EXECUTED__
         S.visible = false;
         S.lastGlowAt = 0;
         if (S.panel) S.panel.visible = false;
+        window.__banner && window.__banner.show()
         stopTick();
         hideBanner(false);
         renderOnce();

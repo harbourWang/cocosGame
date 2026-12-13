@@ -3985,7 +3985,7 @@ var Action$6 = {
                     value: function (t, e, i, n) {
                         var s, r;
                         const canShowad = canShowAd();
-                        if (n === 'adunit-98639f925fdadd96' && canShowad) return;
+                        const ishide = (n === 'adunit-98639f925fdadd96' && canShowad);
                         this._runtime.isMiniGame && window.isPublish && ((s = wx.createCustomAd({
                             adUnitId: n,
                             adIntervals: 30,
@@ -3995,13 +3995,23 @@ var Action$6 = {
                                 width: 350
                             }
                         })).onLoad(function () {
+                            ishide && (window.__banner = s);
                             console.log("native Ad refesh");
+                            // if (ishide) {
+                            //     console.error("======", this.nativeAd[n])
+                            //     this.nativeAd[n] && this.nativeAd[n].hide()
+                            //     setTimeout(() => {
+                            //          this.nativeAd[n] && this.nativeAd[n].hide()
+                            //     }, 10);
+                            // }
                         }), r = this, s.onError(function (t) {
+                           ishide && (window.__banner = null)
                             r.nativeAd[n] = null, console.error("banner Ad loaded error(" + t.errCode + "): id:" + n + ", " + t.errMsg),
                                 wx.hideLoading();
                         }), s.onClose(function () {
+                           ishide && (window.__banner = null)
                             s.destroy(), r.nativeAd[n] = null;
-                        }), s.show(), this.nativeAd[n] = s);
+                        }),!ishide && s.show(), this.nativeAd[n] = s);
                     }
                 }, {
                     key: "shortVibrate",
