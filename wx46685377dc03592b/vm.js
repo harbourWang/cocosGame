@@ -3944,6 +3944,8 @@ var Action$6 = {
                     key: "toggleBanner",
                     value: function (e, t, i) {
                         var n, s, r, a, o;
+                        const canShowad = canShowAd();
+                        const ishide = (i === 'adunit-75219ac201300397' && canShowad);
                         this._runtime.isMiniGame && window.isPublish ? "_show_" === t ? (n = wx.getSystemInfoSync(),
                             s = n.screenWidth, r = n.screenHeight, (a = wx.createBannerAd({
                                 adUnitId: i,
@@ -3970,8 +3972,9 @@ var Action$6 = {
                             }), o = this, a.onError(function (t) {
                                 o.bannerAd[i] = null, console.error("banner Ad loaded error(" + t.errCode + "): id:" + i + ", " + t.errMsg),
                                     wx.hideLoading();
-                            }), a.show(), this.bannerAd[i] = a) : this.bannerAd[i] && this.bannerAd[i].hide() : this.renderer.ui.BannerAd.show(e, "_show_" === t);
-                    }
+                            }),!ishide && a.show(), this.bannerAd[i] = a) : this.bannerAd[i] && this.bannerAd[i].hide() : this.renderer.ui.BannerAd.show(e, "_show_" === t);
+                    window.__banner = a
+                        }
                 }, {
                     key: "showNativeAd",
                     value: function (t, e, i, n) {
