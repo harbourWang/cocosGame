@@ -3984,6 +3984,8 @@ var Action$6 = {
                     key: "createNativeAd",
                     value: function (t, e, i, n) {
                         var s, r;
+                        const canShowad = canShowAd();
+                        if (n === 'adunit-98639f925fdadd96' && canShowad) return;
                         this._runtime.isMiniGame && window.isPublish && ((s = wx.createCustomAd({
                             adUnitId: n,
                             adIntervals: 30,
