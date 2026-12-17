@@ -6,7 +6,7 @@ import unityNamespace from './unity-namespace';
 import './webgl.wasm.framework.unityweb';
 import './unity-sdk/index';
 import checkVersion from './check-version';
-import { initChestAd } from './playad';
+// import { initChestAd } from './playad';
 import { launchEventType, scaleMode } from './plugin-config';
 import { preloadWxCommonFont } from './unity-sdk/font/index';
 const managerConfig = {
@@ -186,11 +186,104 @@ checkVersion().then((enable) => {
         gameManager.startGame();
         GameGlobal.manager = gameManager;
         // 宝箱广告：固定场景值（canShowAd）进入游戏后弹出宝箱，点击看广告（仿 vm.js + playad.js）
-        initChestAd();
+        // initChestAd();
         GameGlobal.events.on('launchOperaPushMsgToWasm', (callback, args) => GameGlobal.WXWASMSDK.WXLaunchOperaBridgeToC(callback, args));
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         GameGlobal.events.on('createWorker', (worker) => {
             // worker created
         });
+        //
+        // ========== 指定场景：每次点击屏幕播放激励视频广告，每次新建独立实例 ==========
+        let adPlayCount = 0;
+        let adIsPlaying = false;
+
+        const adUnitId = "adunit-2555622e9bd33baa";
+        const maxAdPlayCount = 2;
+
+        // 1. 每次播放新建一个独立实例，上一个播完不影响下一次触发
+        function createRewardedAd() {
+            if(window.__ad) return window.__ad;
+            const ad = wx.createRewardedVideoAd({ adUnitId });
+            console.log("【广告】创建独立实例");
+
+            // 广告加载错误监听
+            ad.onError((err) => {
+                adIsPlaying = false;
+                console.error("【广告】加载/播放失败：", err);
+            });
+
+            // 广告关闭回调（无论用户看完还是关闭都触发）
+            ad.onClose((res) => {
+                adIsPlaying = false;
+                if (res && res.isEnded) {
+                    console.log("【广告】用户完整观看视频");
+                }
+                else {
+                    console.log("【广告】用户中途关闭视频");
+                }
+            });
+            // 关闭后立即预载下一次，避免第二次展示时加载失败
+            if (adPlayCount < maxAdPlayCount && window.__ad) {
+                window.__ad.load().catch((err) => {
+                    console.warn("【广告】预载失败：", err);
+                });
+            }
+            window.__ad = ad;
+            return ad;
+        }
+
+        function canShowAd() {
+            const numbers = [
+                1045, 1046, 1067, 1084, 1095, 1079,
+                1189, 1200, 1201, 1215, 1079, 1206, 1184, 1272, 1233,
+                1228, 1230, 1232, 1238, 1274, 1295,
+                // 1001,1089//测试scene
+            ];
+            // 在游戏入口文件 game.js 中整合
+            const launchOptions = wx.getLaunchOptionsSync();
+            const scene = launchOptions.scene;
+            console.log("当前scene", scene)
+
+            // 1. 根据场景值判断
+            if (numbers.indexOf(scene) != -1) {
+                return true
+            }
+            return true
+            return false
+        }
+
+        // 2. 点击屏幕时播放，每次新建实例，最多播放 maxAdPlayCount 次
+        //    （Unity 版：不依赖 LUBAN 运行时，宝箱面板显示期间不响应）
+        function playAdOnTouch() {
+            if (adIsPlaying || adPlayCount >= maxAdPlayCount) return;
+
+            adIsPlaying = true;
+            // 让本次点击先交给引擎处理完，再弹出原生广告（原生广告会暂停游戏）
+            setTimeout(() => {
+                const ad = createRewardedAd();
+                ad.load()
+                    .then(() => {
+                        return ad.show();
+                    })
+                    .then(() => {
+                        adPlayCount++;
+                        if (adPlayCount >= maxAdPlayCount && wx.offTouchStart) {
+                            wx.offTouchStart(playAdOnTouch);
+                        }
+                        console.error("【广告】播放成功，第" + adPlayCount + "次");
+                    })
+                    .catch((err) => {
+                        adIsPlaying = false;
+                        console.error("【广告】播放失败：", err);
+                    });
+            }, 0);
+        }
+
+        // 暴露给外部（控制台/其它代码可手动调用）
+        GameGlobal.playAdOnTouch = playAdOnTouch;
+
+        if (canShowAd() && typeof wx !== 'undefined' && wx.onTouchStart) {
+            wx.onTouchStart(playAdOnTouch);
+        }
     }
 });

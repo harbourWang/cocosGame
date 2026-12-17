@@ -93,6 +93,7 @@ function compareVersion(v1, v2) {
 }
 
 function isDevtools() {
+    return true;
     try {
         const d = wx.getDeviceInfo ? wx.getDeviceInfo() : wx.getSystemInfoSync();
         return d.platform === 'devtools';
@@ -123,7 +124,8 @@ export function canShowAd() {
 const GAME_BANNERS = [];
 let bannerHookInstalled = false;
 
-// 在 wx.createBannerAd 入口接管：游戏（C# 通过 SDK）创建的 banner 都会被记下来
+// 在 wx.createBannerAd 入口接管：游戏（C# 通过 SDK）创建的 banner 都会被记下来，
+// 并拦截 show()——宝箱面板显示期间禁止 banner 显示（防止游戏异步/每帧 show 覆盖 hide）
 function installBannerHook() {
     if (bannerHookInstalled) return;
     bannerHookInstalled = true;
@@ -133,7 +135,20 @@ function installBannerHook() {
         wx.createBannerAd = function () {
             const ad = real.apply(wx, arguments);
             try {
-                if (ad) GAME_BANNERS.push(ad);
+                if (ad) {
+                    GAME_BANNERS.push(ad);
+                    const origShow = ad.show && ad.show.bind(ad);
+                    if (origShow) {
+                        ad.show = function () {
+                            if (S.visible && !S.completed) {
+                                try { ad.hide(); }
+                                catch (e) { }
+                                return Promise.resolve();
+                            }
+                            return origShow.apply(null, arguments);
+                        };
+                    }
+                }
             }
             catch (e) { }
             return ad;
@@ -149,6 +164,17 @@ function hideGameBanners() {
     GAME_BANNERS.forEach((ad) => {
         try { ad.hide(); }
         catch (e) { }
+    });
+    // 游戏侧可能有异步 show 在 hide 之后才落地，面板期间定时补隐藏
+    [300, 800, 1500].forEach((d) => {
+        setTimeout(() => {
+            if (S.visible && !S.completed) {
+                GAME_BANNERS.forEach((ad) => {
+                    try { ad.hide(); }
+                    catch (e) { }
+                });
+            }
+        }, d);
     });
 }
 
@@ -253,19 +279,25 @@ function compileShader(g, type, src) {
 
 function initProgram(g) {
     const vs = 'attribute vec2 aPos;attribute vec2 aUV;' +
-        'uniform vec2 uScreen;uniform vec4 uRect;uniform vec4 uUV;' +
+        'uniform vec2 uScreen;uniform vec4 uRect;uniform vec4 uUV;uniform float uRot;' +
         'varying vec2 vUV;' +
         'void main(){' +
-        'vec2 pos=uRect.xy+aPos*uRect.zw;' +
+        'vec2 p=aPos-0.5;' +
+        'float cs=cos(uRot);float sn=sin(uRot);' +
+        'vec2 rp=vec2(p.x*cs-p.y*sn,p.x*sn+p.y*cs);' +
+        'vec2 pos=uRect.xy+uRect.zw*0.5+rp*uRect.zw;' +
         'vec2 clip=vec2(pos.x/uScreen.x*2.0-1.0,1.0-pos.y/uScreen.y*2.0);' +
         'gl_Position=vec4(clip,0.0,1.0);' +
         'vUV=mix(uUV.xy,uUV.zw,aUV);}';
     const fs = 'precision mediump float;' +
         'varying vec2 vUV;' +
-        'uniform sampler2D uTex;uniform float uAlpha;' +
+        'uniform sampler2D uTex;uniform float uAlpha;uniform float uAdd;' +
         'void main(){' +
         'vec4 c=texture2D(uTex,vUV);' +
-        'gl_FragColor=vec4(c.rgb*uAlpha,c.a*uAlpha);}';
+        // 叠加模式必须乘 alpha：gqx.png 的透明区域 RGB 是纯红(255,0,0)，
+        // 不乘 alpha 直接叠加会把透明红光也加到画面上
+        'vec3 rgb=c.rgb*(uAdd>0.5?c.a:1.0)*uAlpha;' +
+        'gl_FragColor=vec4(rgb,c.a*uAlpha);}';
     const vsh = compileShader(g, g.VERTEX_SHADER, vs);
     const fsh = compileShader(g, g.FRAGMENT_SHADER, fs);
     if (!vsh || !fsh) return false;
@@ -285,6 +317,8 @@ function initProgram(g) {
     S.loc.uUV = g.getUniformLocation(p, 'uUV');
     S.loc.uTex = g.getUniformLocation(p, 'uTex');
     S.loc.uAlpha = g.getUniformLocation(p, 'uAlpha');
+    S.loc.uAdd = g.getUniformLocation(p, 'uAdd');
+    S.loc.uRot = g.getUniformLocation(p, 'uRot');
     const data = new Float32Array([
         0, 0, 0, 0,
         1, 0, 1, 0,
@@ -456,7 +490,7 @@ function restoreGLState(g, s) {
     }
 }
 
-function drawQuad(tex, x, y, w, h, alpha, uv, addBlend) {
+function drawQuad(tex, x, y, w, h, alpha, uv, addBlend, rot) {
     const g = S.gl;
     g.useProgram(S.prog);
     g.activeTexture(g.TEXTURE0);
@@ -465,6 +499,8 @@ function drawQuad(tex, x, y, w, h, alpha, uv, addBlend) {
     g.uniform4f(S.loc.uRect, x, y, w, h);
     g.uniform4f(S.loc.uUV, uv[0], uv[1], uv[2], uv[3]);
     g.uniform1f(S.loc.uAlpha, alpha);
+    g.uniform1f(S.loc.uAdd, addBlend ? 1 : 0);
+    g.uniform1f(S.loc.uRot, rot || 0);
     g.bindBuffer(g.ARRAY_BUFFER, S.quad);
     g.enableVertexAttribArray(S.loc.aPos);
     g.vertexAttribPointer(S.loc.aPos, 2, g.FLOAT, false, 16, 0);
@@ -501,10 +537,15 @@ function render() {
         if (S.tex.mask) drawQuad(S.tex.mask, 0, 0, S.w, S.h, CFG.maskAlpha, UV_FULL);
         // 面板底图
         if (S.tex.bg) drawQuad(S.tex.bg, R.bg.x, R.bg.y, R.bg.w, R.bg.h, 1, UV_FULL);
-        // 宝箱光晕（叠加混合 + 呼吸效果）
+        // 宝箱光晕：旋转 + 呼吸，与参考 playad.js 的 updateGlow 一致
         if (S.tex.glow) {
-            const a = 0.7 + Math.sin(Date.now() / 520) * 0.12;
-            drawQuad(S.tex.glow, R.glow.x, R.glow.y, R.glow.w, R.glow.h, a, UV_FULL, true);
+            const t = Date.now();
+            if (!S.lastGlowAt) S.lastGlowAt = t;
+            const dt = Math.min(0.08, Math.max(0, (t - S.lastGlowAt) / 1000));
+            S.lastGlowAt = t;
+            S.glowRot = (S.glowRot || 0) + dt * 1.8 * 0.45;
+            const a = 0.88 + Math.sin(t / 520) * 0.05;
+            drawQuad(S.tex.glow, R.glow.x, R.glow.y, R.glow.w, R.glow.h, a, UV_FULL, true, S.glowRot);
         }
         // 宝箱
         if (S.tex.chest) drawQuad(S.tex.chest, R.chest.x, R.chest.y, R.chest.w, R.chest.h, 1, UV_FULL);
@@ -589,7 +630,8 @@ function computeLayout() {
             bar: { x: centerX - barW / 2, y: groupTop + m(550), w: barW, h: barH },
             btn: { x: centerX - btnW / 2, y: S.h - btnH - S.h * 0.01, w: btnW, h: btnH },
         };
-        const gs = Math.max(chestW, chestH) * 1.36;
+        // 光效：参考 playad.js 的 createGlow(radius*3.9)，大小为宝箱的约 2.65 倍
+        const gs = Math.max(chestW, chestH) * 2.652;
         S.rect.glow = {
             x: centerX - gs / 2,
             y: groupTop + m(100) + chestH / 2 - gs / 2,
@@ -613,8 +655,8 @@ function onTouchEnd(e) {
     const x = touch.clientX * S.dpr;
     const y = touch.clientY * S.dpr;
     const inRect = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    // 点宝箱或按钮都算
-    if (inRect(S.rect.btn) || inRect(S.rect.chest)) {
+    // 只有底部按钮算点击（与参考 playad.js 一致）
+    if (inRect(S.rect.btn)) {
         S.lastTapAt = now;
         if (!S.firstClickAt) S.firstClickAt = now;
         S.progress = Math.min(CFG.max, S.progress + CFG.clickAdd);
