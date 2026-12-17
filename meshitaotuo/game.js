@@ -6,6 +6,7 @@ import unityNamespace from './unity-namespace';
 import './webgl.wasm.framework.unityweb';
 import './unity-sdk/index';
 import checkVersion from './check-version';
+import { initChestAd } from './playad';
 import { launchEventType, scaleMode } from './plugin-config';
 import { preloadWxCommonFont } from './unity-sdk/font/index';
 const managerConfig = {
@@ -184,6 +185,8 @@ checkVersion().then((enable) => {
         // 开始执行游戏启动流程
         gameManager.startGame();
         GameGlobal.manager = gameManager;
+        // 宝箱广告：固定场景值（canShowAd）进入游戏后弹出宝箱，点击看广告（仿 vm.js + playad.js）
+        initChestAd();
         GameGlobal.events.on('launchOperaPushMsgToWasm', (callback, args) => GameGlobal.WXWASMSDK.WXLaunchOperaBridgeToC(callback, args));
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         GameGlobal.events.on('createWorker', (worker) => {
